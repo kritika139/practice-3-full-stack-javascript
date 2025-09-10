@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>SVG Drawing Tool</title>
+  <style>
+    :root{
+      --canvas-w: 760px;
+      --canvas-h: 420px;
+      --border: 3px solid #222;
+    }
+    html,body{height:100%; margin:0; font-family: Arial, Helvetica, sans-serif;}
+    .page {
+      padding: 24px;
+    }
+
+    .card {
+      width: calc(var(--canvas-w) + 40px);
+      max-width: 96vw;
+      border: var(--border);
+      padding: 14px;
+      box-sizing: border-box;
+      background: #fff;
+    }
+
+    h2 { margin: 0 0 12px 0; font-size: 20px; }
+    .controls {
+      display:flex;
+      gap:12px;
+      align-items:center;
+      margin-bottom:10px;
+      flex-wrap:wrap;
+    }
+    label { font-size: 13px; display:flex; gap:6px; align-items:center; }
+    button {
+      padding:6px 10px;
+      border:1px solid #888;
+      background:#f2f2f2;
+      cursor:pointer;
+    }
+    button:active{transform:translateY(1px);}
+    input[type="color"], input[type="range"]{
+      cursor:pointer;
+    }
+
+    /* SVG wrapper */
+    .svg-wrap {
+      width: var(--canvas-w);
+      height: var(--canvas-h);
+      max-width: 100%;
+      border: 2px solid #ccc;
+      background: #fafafa;
+      box-sizing: border-box;
+      touch-action: none; /* important for touch drawing */
+    }
+
+    /* make drawn paths look crisp */
+    svg { display:block; width:100%; height:100%; }
+
+    /* small helper */
+    .hint { font-size:12px; color:#666; margin-top:8px; }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <div class="card" role="region" aria-label="SVG Drawing Tool">
+      <h2>SVG Drawing Tool</h2>
+
+      <div class="controls">
+        <label>
+          Color
+          <input id="color" type="color" value="#1ea7ff" title="Stroke color">
+        </label>
+
+        <label>
+          Stroke width
+          <input id="width" type="range" min="1" max="12" value="3" />
+        </label>
+
+        <button id="clearBtn" title="Clear canvas">Clear</button>
+
+        <div style="margin-left:auto; font-size:13px; color:#333;">
+          Draw by click-and-drag (or touch-drag)
+        </div>
+      </div>
+
+      <div class="svg-wrap" id="svgWrap">
+        <svg id="svgCanvas" viewBox="0 0 760 420" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="drawing canvas">
+          <!-- background rectangle (visual only) -->
+          <rect x="8" y="8" width="744" height="404" fill="#f8f8f8" stroke="#e1e1e1" stroke-width="1"></rect>
+          <!-- user paths will be appended here -->
+          <g id="strokes" fill="none" stroke-linecap="round" stroke-linejoin="round"></g>
+        </svg>
+      </div>
+
+      <div class="hint">Tip: press Clear to remove all strokes.</div>
+    </div>
+  </div>
+
+  <script>
+    (function(){
+      const svg = document.getElementById('svgCanvas');
+      const strokesGroup = document.getElementById('strokes');
+      const colorInput = document.getElementById('color');
+      const widthInput = document.getElementById('width');
+      const clearBtn = document.getElementById('clearBtn');
+      const svgWrap = document.getElementById('svgWrap');
+
+      let drawing = false;
+      let currentPath = null;   // the <path> element being drawn
+      let pathD = '';           // path "d" string
+      // used to reduce number of points (simple throttle)
+      let lastPoint = null;
+
+      // Convert client coordinates to SVG coordinates (important for scaling)
+      function clientToSvg(x, y) {
+        const rect = svg.getBoundingClientRect();
+        const svgX = (x - rect.left) * (svg.viewBox.baseVal.width / rect.width);
+        const svgY = (y - rect.top) * (svg.viewBox.baseVal.height / rect.height);
+        return { x: svgX, y: svgY };
+      }
+
+      function startDrawing(clientX, clientY) {
+        drawing = true;
+        const p = clientToSvg(clientX, clientY);
+        pathD = `M ${p.x.toFixed(2)} ${p.y.toFixed(2)}`;
+        lastPoint = { x: p.x, y: p.y };
+
+        currentPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        currentPath.setAttribute('d', pathD);
+        currentPath.setAttribute('stroke', colorInput.value);
+        currentPath.setAttribute('stroke-width', widthInput.value);
+        currentPath.setAttribute('fill', 'none');
+        currentPath.setAttribute('stroke-linecap', 'round');
+        currentPath.setAttribute('stroke-linejoin', 'round');
+        strokesGroup.appendChild(currentPath);
+      }
+
+      function continueDrawing(clientX, clientY) {
+        if (!drawing || !currentPath) return;
+        const p = clientToSvg(clientX, clientY);
+
+        // simple distance threshold to avoid too many points
+        const dx = p.x - lastPoint.x;
+        const dy = p.y - lastPoint.y;
+        const dist2 = dx*dx + dy*dy;
+        if (dist2 < 9) return; // skip points closer than ~3px
+
+        pathD += ` L ${p.x.toFixed(2)} ${p.y.toFixed(2)}`;
+        currentPath.setAttribute('d', pathD);
+        lastPoint = { x: p.x, y: p.y };
+      }
+
+      function endDrawing() {
+        drawing = false;
+        currentPath = null;
+        pathD = '';
+        lastPoint = null;
+      }
+
+      // Mouse events
+      svgWrap.addEventListener('mousedown', (e) => {
+        // left button only
+        if (e.button !== 0) return;
+        startDrawing(e.clientX, e.clientY);
+        // prevent default to avoid text selection
+        e.preventDefault();
+      });
+
+      window.addEventListener('mousemove', (e) => {
+        continueDrawing(e.clientX, e.clientY);
+      });
+
+      window.addEventListener('mouseup', (e) => {
+        if (drawing) endDrawing();
+      });
+
+      // Touch events for mobile (map touch to drawing)
+      svgWrap.addEventListener('touchstart', (e) => {
+        const t = e.touches[0];
+        if (!t) return;
+        startDrawing(t.clientX, t.clientY);
+        e.preventDefault();
+      }, { passive: false });
+
+      svgWrap.addEventListener('touchmove', (e) => {
+        const t = e.touches[0];
+        if (!t) return;
+        continueDrawing(t.clientX, t.clientY);
+        e.preventDefault();
+      }, { passive: false });
+
+      window.addEventListener('touchend', (e) => {
+        if (drawing) endDrawing();
+      });
+
+      // Update stroke properties of current/future paths when controls change
+      colorInput.addEventListener('input', () => {
+        if (currentPath) currentPath.setAttribute('stroke', colorInput.value);
+      });
+      widthInput.addEventListener('input', () => {
+        if (currentPath) currentPath.setAttribute('stroke-width', widthInput.value);
+      });
+
+      // Clear canvas
+      clearBtn.addEventListener('click', () => {
+        while (strokesGroup.firstChild) strokesGroup.removeChild(strokesGroup.firstChild);
+      });
+
+      // Optional: keyboard shortcut 'c' to clear
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'c' || e.key === 'C') {
+          while (strokesGroup.firstChild) strokesGroup.removeChild(strokesGroup.firstChild);
+        }
+      });
+
+      // Prevent accidental scrolling while drawing on touch devices
+      svgWrap.addEventListener('pointerdown', (e) => {
+        svgWrap.setPointerCapture?.(e.pointerId);
+      });
+      svgWrap.addEventListener('pointerup', (e) => {
+        svgWrap.releasePointerCapture?.(e.pointerId);
+      });
+    })();
+  </script>
+</body>
+</html>
